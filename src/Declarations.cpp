@@ -102,18 +102,23 @@ void CodeGen::declare(SysYParser::DeclContext *decl) {
         g.initial = readOnly ? symbol.constants : std::move(symbol.constants);
       module.globals.push_back(std::move(g));
     } else if (!readOnly || !dims.empty()) {
-      auto addr = builder.allocate(count);
-      symbol.address = addr;
-      if (init && !dims.empty() && values.size() < static_cast<size_t>(count))
-        builder.clear(addr, count);
-      if (init && dims.empty() && values.empty())
-        builder.store(integer(0), addr);
-      for (auto [index, expr] : values) {
-        auto value =
-            readOnly ? integer(symbol.constants[index]) : expression(expr);
-        builder.store(value, builder.offset(addr, integer(index)));
-      }
+      symbol.address = builder.allocate(count);
     }
     bind(name, std::move(symbol));
+
+    // Later initializers can read elements already stored in this array.
+    if (global || !init || (readOnly && dims.empty()))
+      continue;
+    const auto &local = lookup(name);
+    auto addr = local.address;
+    if (!dims.empty() && values.size() < static_cast<size_t>(count))
+      builder.clear(addr, count);
+    if (dims.empty() && values.empty())
+      builder.store(integer(0), addr);
+    for (auto [index, expr] : values) {
+      auto value =
+          readOnly ? integer(local.constants[index]) : expression(expr);
+      builder.store(value, builder.offset(addr, integer(index)));
+    }
   }
 }
